@@ -40,6 +40,14 @@ button.s{background:transparent;color:var(--ac)}
 #report h3:first-child{margin-top:0}
 #report ul{padding-left:20px}
 #report p{max-width:75ch}
+canvas{width:100%;height:auto;border-radius:18px;border:1px solid var(--bd);touch-action:none;cursor:crosshair;display:block}
+.sw{display:inline-flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;position:relative}
+.sw input{position:absolute;opacity:0;width:44px;height:26px;margin:0}
+.sw span{width:44px;height:26px;border-radius:99px;background:var(--bd);position:relative;transition:.15s;flex:none}
+.sw span::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--bg);box-shadow:0 0 0 1px var(--mut);transition:.15s}
+.sw input:checked+span{background:var(--ac)}
+.sw input:checked+span::after{left:21px}
+.sw input:focus-visible+span{outline:2px solid var(--ac);outline-offset:2px}
 svg{width:100%;height:auto;background:var(--bg);border:1px solid var(--bd);border-radius:22px;display:block}
 .cap{min-height:2.8em;margin:10px 0;font-weight:500}
 input[type=range]{flex:1;min-width:140px;accent-color:var(--ac)}
@@ -53,7 +61,7 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--ac)}
 <header>
   <h1>Re<span>Konstrukt</span></h1>
   <p>Verletzungsbefunde und Schilderungen hochladen, plausiblen Unfallhergang als Bericht und Animation erhalten.</p>
-  <button class="s" id="gear" style="margin-top:14px;padding:7px 16px">Einstellungen</button>
+  <div class="row" style="margin-top:16px"><label class="sw"><input type="checkbox" id="priv"><span></span>Datenschutz-Modus</label><button class="s" id="gear" style="padding:7px 16px">Einstellungen</button></div>
 </header>
 <main>
   <section id="keyS" class="hide">
@@ -64,6 +72,13 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--ac)}
       <button class="p" id="ksave">Speichern</button>
       <button class="s" id="kdel">Key löschen</button>
     </div>
+  </section>
+
+  <section id="privS" class="hide">
+    <h2>Datenschutz-Modus</h2>
+    <label for="names">Namen und Begriffe, die ersetzt werden sollen (eine Zeile pro Eintrag, z. B. Patient, Angehörige, Praxis, Wohnort). Wird nicht gespeichert.</label>
+    <textarea id="names" style="min-height:90px"></textarea>
+    <p class="note">Automatisch ersetzt: E-Mail, Telefon, IBAN, Versichertennummer und Datumsangaben, die über ein Jahr zurückliegen. Bilder werden auf dem Gerät per Texterkennung gelesen und die Fundstellen geschwärzt. PDFs sind in diesem Modus nicht möglich. Vor dem Senden siehst du eine Vorschau.</p>
   </section>
 
   <section>
@@ -82,6 +97,14 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--ac)}
       <p id="status"></p>
       <p id="err"></p>
     </div>
+  </section>
+
+  <section id="prevS" class="hide">
+    <h2>Vorschau: Das geht an die KI</h2>
+    <div id="prevText" style="white-space:pre-wrap;margin-bottom:14px"></div>
+    <div id="prevImgs" style="display:grid;gap:12px"></div>
+    <p class="note">Ziehe mit dem Finger Rechtecke über weitere Stellen, die geschwärzt werden sollen.</p>
+    <div class="row"><button class="p" id="pok">Freigeben und senden</button><button class="s" id="pundo">Letzte Markierung zurück</button><button class="s" id="pno">Abbrechen</button></div>
   </section>
 
   <section id="repS" class="hide">
@@ -104,13 +127,16 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--ac)}
 </main>
 
 <script>
-const MODELS=["claude-haiku-5-5"];
+const MODELS=["claude-haiku-5-5"],ANIM_MODELS=["claude-sonnet-5-5","claude-haiku-5-5"];
 const J=["head","neck","shoulderL","shoulderR","elbowL","elbowR","handL","handR","hip","kneeL","kneeR","footL","footR"];
 const BONES=["neck-head","neck-shoulderL","neck-shoulderR","shoulderL-elbowL","elbowL-handL","shoulderR-elbowR","elbowR-handR","neck-hip","hip-kneeL","kneeL-footL","hip-kneeR","kneeR-footR"];
 const SYS1=`Du bist ein erfahrener unfallchirurgisch-notfallmedizinischer Assistent für Ärztinnen und Ärzte. Du erhältst Schilderungen, Befunde und Bilder zu einer Verletzung. Schließe aktiv aus den Angaben auf den wahrscheinlichen Hergang und auf Verletzungen, die nicht genannt wurden, aber zu erwarten sind. Beispiele: Gedächtnislücke oder Bewusstlosigkeit bei Sturz spricht für Kopfanprall (SHT); Rippenfrakturen können Pneumothorax, Leber-, Milz- oder Nierenverletzung bedeuten; eine Beinfraktur mit Amnesie spricht für einen Sturz mit Kopfbeteiligung, nicht nur für direkte Gewalt aufs Bein. Antworte auf Deutsch in Markdown, prägnant, mit diesen Abschnitten als ###-Überschriften: Zusammenfassung, Wahrscheinlichster Hergang, Alternative Hergänge, Zu erwartende Begleitverletzungen, Empfohlene Diagnostik und Überwachung, Unsicherheiten. Kennzeichne Spekulatives klar als Hypothese.`;
-const SYS2=`Du erzeugst die Daten für eine einfache 2D-Strichmännchen-Animation (Seitenansicht), die den wahrscheinlichsten Hergang aus dem Bericht zeigt. Antworte NUR mit JSON, ohne Markdown. Schema:
-{"frames":[{"label":"kurzer deutscher Satz zum Schritt","joints":{"head":[x,y],"neck":[x,y],"shoulderL":[x,y],"shoulderR":[x,y],"elbowL":[x,y],"elbowR":[x,y],"handL":[x,y],"handR":[x,y],"hip":[x,y],"kneeL":[x,y],"kneeR":[x,y],"footL":[x,y],"footR":[x,y]},"impact":[x,y] oder null}],"injuries":[{"bone":"...","label":"z. B. Rippenfraktur links","frame":Index}]}
-Koordinatensystem 160 breit, 90 hoch, y wächst nach unten, Boden bei y=82. Stehende Grundpose: head [80,30], neck [80,38], shoulderL [74,40], shoulderR [86,40], elbowL [72,50], elbowR [88,50], handL [72,59], handR [88,59], hip [80,58], kneeL [77,70], kneeR [83,70], footL [77,82], footR [83,82]. Nutze 6 bis 9 Frames: Ausgangslage, Ereignis, Sturz, Aufprall, Endlage. Gelenke bleiben anatomisch plausibel (Segmentlängen ungefähr konstant). Setze impact in dem Frame, in dem der Körper aufschlägt. bone ist exakt einer von: ${BONES.join(", ")} (neck-head = Kopf, neck-hip = Rumpf/Rippen/Wirbelsäule). frame ist der Index, ab dem die Verletzung sichtbar wird.`;
+const SYS2=`Du erzeugst Daten für eine einfache, aber aussagekräftige 2D-Animation (Seitenansicht, Strichmännchen) des wahrscheinlichsten Hergangs. Antworte NUR mit JSON, ohne Markdown. Schema:
+{"frames":[{"label":"kurzer deutscher Satz zum Schritt","joints":{"head":[x,y],"neck":[x,y],"shoulderL":[x,y],"shoulderR":[x,y],"elbowL":[x,y],"elbowR":[x,y],"handL":[x,y],"handR":[x,y],"hip":[x,y],"kneeL":[x,y],"kneeR":[x,y],"footL":[x,y],"footR":[x,y]},"objects":[{"id":"rad","type":"bike","x":0,"y":0,"rot":0}],"impact":[x,y] oder null}],"injuries":[{"bone":"...","label":"z. B. Rippenfraktur links","frame":Index}]}
+Koordinaten: 160 breit, 90 hoch, y wächst nach unten, Boden bei y=82. Stehende Grundpose: head [80,30], neck [80,38], shoulderL [74,40], shoulderR [86,40], elbowL [72,50], elbowR [88,50], handL [72,59], handR [88,59], hip [80,58], kneeL [77,70], kneeR [83,70], footL [77,82], footR [83,82]. Segmentlängen bleiben ungefähr konstant, Gelenke anatomisch plausibel.
+Nutze 10 bis 14 Frames in kleinen Schritten (Ausgangslage, Ereignis, Kontrollverlust, Flugphase, Aufprall, Rutschen, Endlage), damit die Bewegung flüssig wirkt. Setze impact in den Frames, in denen der Körper aufschlägt.
+Objekte: Alles, was für den Hergang wichtig ist (Fahrrad, Auto, Leiter, Treppe, Bordstein, Wand, Ball, Stuhl), MUSS als Objekt vorkommen. Gib es in jedem Frame an, in dem es sichtbar ist, mit gleicher id, Position x,y und Drehung rot in Grad (im Uhrzeigersinn). Typen: bike, car, ladder, stairs, curb, wall, ball, chair. bike: Ursprung ist die Mitte zwischen den Radachsen, Räder (Radius 7) bei x-9 und x+9; fährt es auf dem Boden, ist y=75, rot 0 bedeutet Fahrt nach rechts. Fahrer auf dem Rad: hip etwa (x-3, y-13), Hände etwa (x+7, y-12), Füße etwa (x, y+3), Oberkörper leicht nach vorn. Bei einem Sturz drehen sich Rad und Fahrer entsprechend (rot ändern, Fahrer folgt). Alle anderen Typen: Ursprung ist die Mitte der Unterkante, auf dem Boden y=82. Maße: car 30 breit, 15 hoch; ladder 32 hoch; stairs 36 breit, 20 hoch; curb 20 breit, 5 hoch; wall 30 hoch; ball Radius 3; chair 18 hoch.
+bone ist exakt einer von: ${BONES.join(", ")} (neck-head = Kopf, neck-hip = Rumpf, Rippen, Wirbelsäule). frame ist der Index, ab dem die Verletzung sichtbar wird.`;
 
 const $=id=>document.getElementById(id);
 let files=[],abort=false,prog=0,target=0,lastErr="";
@@ -162,10 +188,10 @@ async function call(model,key,sys,pr){
   if(!t)throw new Error("Leere Antwort");
   return t;
 }
-async function retry(label,key,sys,pr,json,check){
+async function retry(label,key,sys,pr,json,check,models=MODELS){
   let cycle=0;
   while(true){
-    for(const m of MODELS){
+    for(const m of models){
       if(abort)throw new Error("abort");
       status(`${label}: Modell ${m}${cycle?` · Durchlauf ${cycle+1}`:""}`);
       try{const t=await call(m,key,sys,pr,json);return check?check(t):t}
@@ -176,8 +202,81 @@ async function retry(label,key,sys,pr,json,check){
 }
 const status=t=>$("status").textContent=t;
 
+/* Datenschutz */
+const pv=$("priv");try{pv.checked=localStorage.getItem("rk_priv")!=="0"}catch(e){pv.checked=true}
+const syncPriv=()=>{$("privS").classList.toggle("hide",!pv.checked);try{localStorage.setItem("rk_priv",pv.checked?"1":"0")}catch(e){}};
+pv.onchange=syncPriv;syncPriv();
+let TW=null;
+function makeRedactor(names){
+  const Y=new Date().getFullYear(),map={},pairs=[];
+  names.forEach((n,i)=>{const ph="[NAME "+(i+1)+"]";map[ph]=n;pairs.push([n,ph]);n.split(/[\s,]+/).filter(t=>t.length>=3).forEach(t=>pairs.push([t,ph]))});
+  pairs.sort((a,b)=>b[0].length-a[0].length);
+  const esc=x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  const res=pairs.map(([n,ph])=>[new RegExp("(?<!\\p{L})"+esc(n)+"(?!\\p{L})","giu"),ph]);
+  const old=m=>{const y=m.match(/(\d{4})$/);return y&&+y[1]<Y-1};
+  const text=t=>{
+    if(!t)return t;
+    for(const[r,ph]of res)t=t.replace(r,ph);
+    return t.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,"[E-MAIL]")
+      .replace(/\b[A-Z]{2}\d{2}(?:\s?\d{4}){3,7}(?:\s?\d{1,2})?\b/g,"[IBAN]")
+      .replace(/(?:\+|\b0)\d[\d\s\/()-]{6,}\d/g,"[TELEFON]")
+      .replace(/\b[A-Z]\d{9}\b/g,"[VERS.-NR.]")
+      .replace(/\b\d{1,2}\.\d{1,2}\.\d{4}\b/g,m=>old(m)?"[DATUM]":m);
+  };
+  const word=w=>{const t=w.replace(/^[(]+|[.,;:)]+$/g,"");return !!t&&text(t)!==t};
+  const back=t=>t.replace(/\[NAME \d+\]/g,m=>map[m]||m);
+  return{text,word,back};
+}
+function toCanvas(f){return new Promise((res,rej)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{const k=Math.min(1,1600/Math.max(i.width,i.height)),c=document.createElement("canvas");c.width=Math.round(i.width*k);c.height=Math.round(i.height*k);c.getContext("2d").drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c)};i.onerror=()=>rej(new Error("Bild nicht lesbar"));i.src=u})}
+function loadTess(){return window.Tesseract?Promise.resolve():new Promise((res,rej)=>{const e=document.createElement("script");e.src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js";e.onload=res;e.onerror=()=>rej(new Error("OCR-Bibliothek konnte nicht geladen werden (Internet nötig)"));document.head.append(e)})}
+async function ocrImage(f,R){
+  const c=await toCanvas(f);await loadTess();
+  if(!TW)TW=await Tesseract.createWorker("deu");
+  const{data}=await TW.recognize(c);
+  if(!data.words)throw new Error("OCR lieferte keine Wortpositionen");
+  const rects=[];
+  for(const w of data.words)if(R.word(w.text)){const b=w.bbox;rects.push([b.x0-3,b.y0-3,b.x1-b.x0+6,b.y1-b.y0+6])}
+  return{c,rects,manual:[]};
+}
+function preview(nt,items,pr){
+  return new Promise((ok,no)=>{
+    $("prevText").textContent=nt||"(kein Text)";
+    const box=$("prevImgs");box.innerHTML="";let lastIt=null;
+    items.forEach(it=>{
+      const c=document.createElement("canvas");c.width=it.c.width;c.height=it.c.height;
+      const x=c.getContext("2d");
+      const paint=tmp=>{x.drawImage(it.c,0,0);x.fillStyle="#000";[...it.rects,...it.manual,...(tmp?[tmp]:[])].forEach(r=>x.fillRect(r[0],r[1],r[2],r[3]))};
+      paint();let st=null;
+      const pos=e=>{const b=c.getBoundingClientRect();return[(e.clientX-b.left)*c.width/b.width,(e.clientY-b.top)*c.height/b.height]};
+      const box2=(a,p)=>[Math.min(a[0],p[0]),Math.min(a[1],p[1]),Math.abs(p[0]-a[0]),Math.abs(p[1]-a[1])];
+      c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);st=pos(e);lastIt=it};
+      c.onpointermove=e=>{if(st)paint(box2(st,pos(e)))};
+      c.onpointerup=e=>{if(!st)return;const r=box2(st,pos(e));st=null;if(r[2]>4&&r[3]>4)it.manual.push(r);paint()};
+      it.canvas=c;it.undo=()=>{it.manual.pop();paint()};box.append(c);
+    });
+    const done=()=>{$("prevS").classList.add("hide");window.__no=null};
+    $("pundo").onclick=()=>{if(lastIt)lastIt.undo()};
+    $("pno").onclick=window.__no=()=>{done();no(new Error("abort"))};
+    $("pok").onclick=()=>{items.forEach(it=>pr.push({type:"image",source:{type:"base64",media_type:"image/jpeg",data:it.canvas.toDataURL("image/jpeg",.85).split(",")[1]}}));done();ok()};
+    status("Bitte Vorschau prüfen und freigeben.");
+    $("prevS").classList.remove("hide");$("prevS").scrollIntoView({behavior:"smooth"});
+  });
+}
+async function privPrepare(note){
+  const R=makeRedactor($("names").value.split("\n").map(x=>x.trim()).filter(Boolean));
+  const pr=[],items=[],nt=R.text(note);
+  if(nt)pr.push({type:"text",text:"Schilderung und Befunde:\n"+nt});
+  for(const f of files){
+    if(f.type==="application/pdf")throw new Error("PDFs sind im Datenschutz-Modus nicht möglich. Bitte als Foto oder Screenshot hochladen.");
+    if(f.type.startsWith("image/")){status("Bild wird gelesen (Texterkennung) …");items.push(await ocrImage(f,R))}
+    else pr.push({type:"text",text:"Datei "+f.name+":\n"+R.text(await f.text())});
+  }
+  await preview(nt,items,pr);
+  return{pr,note:nt,R};
+}
+
 /* Ablauf */
-$("stop").onclick=()=>{abort=true;status("Wird abgebrochen …")};
+$("stop").onclick=()=>{abort=true;status("Wird abgebrochen …");if(window.__no)window.__no()};
 $("go").onclick=async()=>{
   const key=KEY,note=$("note").value.trim();
   if(!key){showKey(true);return}
@@ -187,15 +286,16 @@ $("go").onclick=async()=>{
   $("repS").classList.add("hide");$("aniS").classList.add("hide");stopAnim();
   try{
     status("Dateien werden vorbereitet …");
-    const pr=await parts(note);target=40;
+    let pr,nt=note,R=null;if(pv.checked){const r=await privPrepare(note);pr=r.pr;nt=r.note;R=r.R}else pr=await parts(note);
+    target=40;
     const rep=await retry("Bericht",key,SYS1,pr,false);
-    $("report").innerHTML=md(rep);$("repS").classList.remove("hide");window.__rep=rep;
+    const shown=R?R.back(rep):rep;$("report").innerHTML=md(shown);$("repS").classList.remove("hide");window.__rep=shown;
     target=55;
-    const anim=await retry("Animation",key,SYS2,[{type:"text",text:"Bericht:\n"+rep+"\n\nOriginalangaben:\n"+(note||"(nur Dateien)")}].concat(pr.filter(p=>p.type!=="text")),true,parseAnim);
+    const anim=await retry("Animation",key,SYS2,[{type:"text",text:"Bericht:\n"+rep+"\n\nOriginalangaben:\n"+(nt||"(nur Dateien)")}].concat(pr.filter(p=>p.type!=="text")),true,parseAnim,ANIM_MODELS);
     target=100;status("Fertig.");$("err").textContent="";
     $("aniS").classList.remove("hide");startAnim(anim);
   }catch(e){status(e.message==="abort"?"Abgebrochen.":"Fehler: "+e.message)}
-  finally{$("go").disabled=false;$("stop").classList.add("hide")}
+  finally{if(TW){TW.terminate();TW=null}$("go").disabled=false;$("stop").classList.add("hide")}
 };
 $("copy").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(window.__rep||"")};
 
@@ -213,11 +313,12 @@ function md(t){
 }
 
 /* Animation */
-let A=null,T=0,playing=true,raf=0,last=0;const DUR=1.3,NS="http://www.w3.org/2000/svg";
+let A=null,T=0,playing=true,raf=0,last=0;const DUR=1,NS="http://www.w3.org/2000/svg";
 function parseAnim(t){
   const d=JSON.parse(t.slice(t.indexOf("{"),t.lastIndexOf("}")+1));
   if(!Array.isArray(d.frames)||d.frames.length<2)throw new Error("Zu wenige Frames");
-  d.frames.forEach(f=>J.forEach(k=>{const v=f.joints&&f.joints[k];if(!Array.isArray(v)||v.length!==2||v.some(n=>typeof n!=="number"))throw new Error("Ungültiges Gelenk "+k)}));
+  d.frames.forEach(f=>{J.forEach(k=>{const v=f.joints&&f.joints[k];if(!Array.isArray(v)||v.length!==2||v.some(n=>typeof n!=="number"))throw new Error("Ungültiges Gelenk "+k)});
+    f.objects=(Array.isArray(f.objects)?f.objects:[]).filter(o=>o&&typeof o.x==="number"&&typeof o.y==="number")});
   d.injuries=(d.injuries||[]).filter(i=>BONES.includes(i.bone));
   return d;
 }
@@ -228,15 +329,35 @@ function tick(n){
   last=n;draw();if(playing||true)raf=requestAnimationFrame(tick);
 }
 const ease=x=>x<.5?2*x*x:1-Math.pow(-2*x+2,2)/2;
+function objSVG(t,x,y,r,c){
+  const st=`fill="none" stroke="${c}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"`;
+  let g="";
+  if(t==="bike")g=`<circle cx="-9" cy="0" r="7" ${st}/><circle cx="9" cy="0" r="7" ${st}/><path d="M-9 0L-1 1L-4 -9ZM-4 -9L5 -9L6 -3L-1 1M6 -3L9 0M5 -9L7 -11M-6 -10H-2" ${st}/>`;
+  else if(t==="car")g=`<path d="M-15 -4V-9H-9L-5 -14H5L10 -9H15V-4Z" ${st}/><circle cx="-9" cy="-3.5" r="3.5" ${st}/><circle cx="9" cy="-3.5" r="3.5" ${st}/>`;
+  else if(t==="ladder"){let d="M-3 0V-32M3 0V-32";for(let i=1;i<7;i++)d+=`M-3 ${-i*5}H3`;g=`<path d="${d}" ${st}/>`}
+  else if(t==="stairs"){let d="M-18 0";for(let i=0;i<5;i++)d+=`V${-4*(i+1)}H${-18+7*(i+1)}`;g=`<path d="${d}V0Z" ${st}/>`}
+  else if(t==="curb")g=`<path d="M-10 0V-5H10V0Z" ${st}/>`;
+  else if(t==="wall")g=`<path d="M-2 0V-30H2V0Z" ${st}/>`;
+  else if(t==="ball")g=`<circle cx="0" cy="-3" r="3" ${st}/>`;
+  else if(t==="chair")g=`<path d="M-4 0V-8H4V0M-4 -8V-18" ${st}/>`;
+  else g=`<rect x="-4" y="-8" width="8" height="8" ${st}/>`;
+  return `<g transform="translate(${x} ${y}) rotate(${r})">${g}</g>`;
+}
 function draw(){
   const mx=(A.frames.length-1)*DUR,i=Math.min(Math.floor(T/DUR),A.frames.length-2),f=ease(Math.min(1,(T-i*DUR)/DUR)),a=A.frames[i],b=A.frames[i+1];
-  const P={};J.forEach(k=>P[k]=[a.joints[k][0]+(b.joints[k][0]-a.joints[k][0])*f,a.joints[k][1]+(b.joints[k][1]-a.joints[k][1])*f]);
+  const L=(p,q)=>p+(q-p)*f;
+  const P={};J.forEach(k=>P[k]=[L(a.joints[k][0],b.joints[k][0]),L(a.joints[k][1],b.joints[k][1])]);
   const cur=f>.5?i+1:i,cs=getComputedStyle(document.documentElement),bone=cs.getPropertyValue("--bone"),bad=cs.getPropertyValue("--bad"),warn=cs.getPropertyValue("--warn"),mut=cs.getPropertyValue("--mut");
   let s=`<line x1="0" y1="82" x2="160" y2="82" stroke="${mut}" stroke-width=".6"/>`;
+  for(let x=2;x<160;x+=7)s+=`<line x1="${x}" y1="82" x2="${x-2.5}" y2="84.5" stroke="${mut}" stroke-width=".35"/>`;
+  const key=o=>o.id||o.type,ids=[...new Set([...a.objects,...b.objects].map(key))];
+  ids.forEach(id=>{const oa=a.objects.find(o=>key(o)===id),ob=b.objects.find(o=>key(o)===id),o1=oa||ob,o2=ob||oa;
+    s+=objSVG(o1.type,L(o1.x,o2.x),L(o1.y,o2.y),L(o1.rot||0,o2.rot||0),mut)});
   const inj=A.injuries.filter(x=>x.frame<=cur),hit=new Set(inj.map(x=>x.bone));
-  BONES.forEach(k=>{const[p,q]=k.split("-"),r=hit.has(k);s+=`<line x1="${P[p][0]}" y1="${P[p][1]}" x2="${P[q][0]}" y2="${P[q][1]}" stroke="${r?bad:bone}" stroke-width="${r?2.4:1.6}" stroke-linecap="round"/>`});
-  s+=`<circle cx="${P.head[0]}" cy="${P.head[1]}" r="4.5" fill="var(--card)" stroke="${hit.has("neck-head")?bad:bone}" stroke-width="${hit.has("neck-head")?2.4:1.6}"/>`;
-  inj.forEach((x,n)=>{const[p,q]=x.bone.split("-"),mx2=(P[p][0]+P[q][0])/2,my=(P[p][1]+P[q][1])/2;s+=`<circle cx="${mx2}" cy="${my}" r="${2+Math.sin(T*6)*.5}" fill="none" stroke="${bad}" stroke-width=".7"/><text x="${mx2+4}" y="${my-3-n%3*0}" font-size="3.2" fill="${bad}">${String(x.label||"").replace(/[<&]/g,"")}</text>`});
+  BONES.forEach(k=>{const[p,q]=k.split("-"),r=hit.has(k),w=k==="neck-hip"?2.6:1.8;s+=`<line x1="${P[p][0]}" y1="${P[p][1]}" x2="${P[q][0]}" y2="${P[q][1]}" stroke="${r?bad:bone}" stroke-width="${r?w+1:w}" stroke-linecap="round"/>`});
+  ["handL","handR","footL","footR"].forEach(k=>s+=`<circle cx="${P[k][0]}" cy="${P[k][1]}" r="1.3" fill="${bone}"/>`);
+  s+=`<circle cx="${P.head[0]}" cy="${P.head[1]}" r="4.5" fill="var(--card)" stroke="${hit.has("neck-head")?bad:bone}" stroke-width="${hit.has("neck-head")?2.6:1.8}"/>`;
+  inj.forEach(x=>{const[p,q]=x.bone.split("-"),mx2=(P[p][0]+P[q][0])/2,my=(P[p][1]+P[q][1])/2;s+=`<circle cx="${mx2}" cy="${my}" r="${2.4+Math.sin(T*6)*.5}" fill="none" stroke="${bad}" stroke-width=".7"/><text x="${mx2+4}" y="${my-3}" font-size="3.2" fill="${bad}">${String(x.label||"").replace(/[<&]/g,"")}</text>`});
   const imp=(f>.3?b:a).impact||null,w=(f>.3?b:a)===b?f:1-f;
   if(imp)s+=`<circle cx="${imp[0]}" cy="${imp[1]}" r="${3+(1-w)*8}" fill="none" stroke="${warn}" stroke-width="1.2" opacity="${.35+w*.65}"/>`;
   $("svg").innerHTML=s;$("cap").textContent=A.frames[cur].label||"";$("seek").value=Math.round(T/mx*1000);
